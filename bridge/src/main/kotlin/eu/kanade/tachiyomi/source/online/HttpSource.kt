@@ -21,6 +21,19 @@ abstract class HttpSource : CatalogueSource {
 
     abstract val baseUrl: String
 
+    /** baseUrl with guaranteed scheme and trailing slash for safe concatenation. */
+    val normalizedBaseUrl: String
+        get() {
+            var url = baseUrl.trim()
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                url = "https://$url"
+            }
+            if (!url.endsWith("/")) {
+                url += "/"
+            }
+            return url
+        }
+
     override val id: Long by lazy {
         val key = "${name.lowercase()}/$lang/$versionId"
         val bytes = MessageDigest.getInstance("MD5").digest(key.toByteArray())
@@ -85,7 +98,12 @@ abstract class HttpSource : CatalogueSource {
     // ── Manga Details ────────────────────────────────────────────────────
 
     override fun fetchMangaDetails(manga: SManga): Observable<SManga> {
-        return client.newCall(mangaDetailsRequest(manga))
+        val request = if (manga.url.startsWith("http://") || manga.url.startsWith("https://")) {
+            Request.Builder().url(manga.url).headers(headers).build()
+        } else {
+            mangaDetailsRequest(manga)
+        }
+        return client.newCall(request)
             .asObservableSuccess()
             .map { response ->
                 mangaDetailsParse(response).apply { initialized = true }
@@ -93,8 +111,13 @@ abstract class HttpSource : CatalogueSource {
     }
 
     open fun mangaDetailsRequest(manga: SManga): Request {
+        val url = if (manga.url.startsWith("http://") || manga.url.startsWith("https://")) {
+            manga.url
+        } else {
+            normalizedBaseUrl + manga.url.removePrefix("/")
+        }
         return Request.Builder()
-            .url(baseUrl + manga.url)
+            .url(url)
             .headers(headers)
             .build()
     }
@@ -104,14 +127,24 @@ abstract class HttpSource : CatalogueSource {
     // ── Chapters ─────────────────────────────────────────────────────────
 
     override fun fetchChapterList(manga: SManga): Observable<List<SChapter>> {
-        return client.newCall(chapterListRequest(manga))
+        val request = if (manga.url.startsWith("http://") || manga.url.startsWith("https://")) {
+            Request.Builder().url(manga.url).headers(headers).build()
+        } else {
+            chapterListRequest(manga)
+        }
+        return client.newCall(request)
             .asObservableSuccess()
             .map { response -> chapterListParse(response) }
     }
 
     open fun chapterListRequest(manga: SManga): Request {
+        val url = if (manga.url.startsWith("http://") || manga.url.startsWith("https://")) {
+            manga.url
+        } else {
+            normalizedBaseUrl + manga.url.removePrefix("/")
+        }
         return Request.Builder()
-            .url(baseUrl + manga.url)
+            .url(url)
             .headers(headers)
             .build()
     }
@@ -121,14 +154,25 @@ abstract class HttpSource : CatalogueSource {
     // ── Pages ────────────────────────────────────────────────────────────
 
     override fun fetchPageList(chapter: SChapter): Observable<List<Page>> {
-        return client.newCall(pageListRequest(chapter))
+        // If chapter.url is already absolute, use it directly to avoid baseUrl concatenation bugs
+        val request = if (chapter.url.startsWith("http://") || chapter.url.startsWith("https://")) {
+            Request.Builder().url(chapter.url).headers(headers).build()
+        } else {
+            pageListRequest(chapter)
+        }
+        return client.newCall(request)
             .asObservableSuccess()
             .map { response -> pageListParse(response) }
     }
 
     open fun pageListRequest(chapter: SChapter): Request {
+        val url = if (chapter.url.startsWith("http://") || chapter.url.startsWith("https://")) {
+            chapter.url
+        } else {
+            normalizedBaseUrl + chapter.url.removePrefix("/")
+        }
         return Request.Builder()
-            .url(baseUrl + chapter.url)
+            .url(url)
             .headers(headers)
             .build()
     }
@@ -196,9 +240,17 @@ abstract class HttpSource : CatalogueSource {
     )
 
     /** Absolute, shareable URLs — used by "open in browser". */
-    open fun getMangaUrl(manga: SManga): String = baseUrl + manga.url
+    open fun getMangaUrl(manga: SManga): String = if (manga.url.startsWith("http://") || manga.url.startsWith("https://")) {
+        manga.url
+    } else {
+        normalizedBaseUrl + manga.url.removePrefix("/")
+    }
 
-    open fun getChapterUrl(chapter: SChapter): String = baseUrl + chapter.url
+    open fun getChapterUrl(chapter: SChapter): String = if (chapter.url.startsWith("http://") || chapter.url.startsWith("https://")) {
+        chapter.url
+    } else {
+        normalizedBaseUrl + chapter.url.removePrefix("/")
+    }
 
     /**
      * Stores a relative URL (which can later be used to rebuild the absolute URL).

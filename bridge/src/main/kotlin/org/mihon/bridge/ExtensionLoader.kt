@@ -1,6 +1,7 @@
 package org.mihon.bridge
 
 import android.app.Application
+import android.content.Context
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
