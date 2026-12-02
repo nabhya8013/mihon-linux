@@ -13,6 +13,7 @@ from ..core.models import SearchFilter
 from ..core.database import get_db
 from ..extensions.registry import get_registry
 from ..extensions.repo_manager import get_repo_manager
+from ..extensions.health_check import HealthChecker, HealthStatus, get_cached_health, set_cached_health
 from .widgets import MangaGridView, EmptyState, LoadingSpinner
 from .filters import FilterDialog
 from .notify import notify, notify_error, notify_retry
@@ -134,12 +135,26 @@ class BrowseView(Gtk.Box):
             icon = Gtk.Image.new_from_icon_name(icon_name)
             row.add_prefix(icon)
 
+            # Health status badge
+            health = get_cached_health(ext.info.id)
+            status_icon = self._health_status_icon(health.status if health else HealthStatus.UNKNOWN)
+            status_icon.set_tooltip_text(self._health_tooltip(health))
+            row.add_suffix(status_icon)
+
             # Language badge
             lang_label = Gtk.Label(label=ext.info.language.upper())
             lang_label.add_css_class("caption")
             lang_label.add_css_class("dim-label")
             lang_label.set_valign(Gtk.Align.CENTER)
             row.add_suffix(lang_label)
+
+            # Test button
+            test_btn = Gtk.Button(icon_name="system-run-symbolic")
+            test_btn.add_css_class("flat")
+            test_btn.set_tooltip_text("Run health check")
+            test_btn.set_valign(Gtk.Align.CENTER)
+            test_btn.connect("clicked", self._on_test_source_clicked, ext)
+            row.add_suffix(test_btn)
 
             # Navigate arrow
             arrow = Gtk.Image.new_from_icon_name("go-next-symbolic")
@@ -149,6 +164,67 @@ class BrowseView(Gtk.Box):
             row.set_activatable(True)
             row.connect("activated", lambda r, e=ext: self._on_source_selected(e) if self._on_source_selected else None)
             self._sources_list.append(row)
+
+        # Start background health checks for sources without cached results
+        self._start_background_health_checks(extensions)
+
+    def _health_status_icon(self, status: HealthStatus) -> Gtk.Image:
+        """Return an icon representing the health status."""
+        icon_map = {
+            HealthStatus.WORKING: ("emblem-ok-symbolic", "success"),
+            HealthStatus.DEGRADED: ("emblem-important-symbolic", "warning"),
+            HealthStatus.BROKEN: ("emblem-unreadable-symbolic", "error"),
+            HealthStatus.UNKNOWN: ("help-about-symbolic", "dim-label"),
+        }
+        icon_name, css = icon_map.get(status, ("help-about-symbolic", "dim-label"))
+        img = Gtk.Image.new_from_icon_name(icon_name)
+        img.add_css_class(css)
+        img.set_pixel_size(16)
+        img.set_valign(Gtk.Align.CENTER)
+        return img
+
+    def _health_tooltip(self, health) -> str:
+        if not health:
+            return "Not tested yet — click the play button to run a health check"
+        if health.status == HealthStatus.WORKING:
+            return f"Working ✓ (last checked: {health.last_checked:.0f})"
+        return f"{health.status.value.title()}: {health.error_summary}"
+
+    def _on_test_source_clicked(self, button, extension):
+        """Run a health check on the source and update the row."""
+        button.set_sensitive(False)
+        button.set_icon_name("view-refresh-symbolic")
+        button.add_css_class("pulse")
+
+        def on_complete(health):
+            set_cached_health(health)
+            # Find and update the row
+            self._update_source_row(extension.info.id, health)
+            button.set_sensitive(True)
+            button.remove_css_class("pulse")
+            button.set_icon_name("system-run-symbolic")
+            return False
+
+        checker = HealthChecker(on_complete=on_complete)
+        checker.check_async(extension)
+
+    def _update_source_row(self, source_id: str, health):
+        """Update the status icon and tooltip for a source row."""
+        child = self._sources_list.get_first_child()
+        while child:
+            # Check if this row matches the source_id (by checking the test button's data)
+            # We'll identify by the row's title matching the extension name
+            # Since we can't easily map, we'll reload the whole list for simplicity
+            # A more efficient approach would store row references
+            self._load_sources()
+            break
+
+    def _start_background_health_checks(self, extensions):
+        """Run health checks in background for sources without cached results."""
+        for ext in extensions:
+            if get_cached_health(ext.info.id) is None:
+                checker = HealthChecker(on_complete=lambda h: (set_cached_health(h), self._load_sources()))
+                checker.check_async(ext)
 
     def reload_sources(self):
         """Rebuild the sources list (call after installing an extension)."""
@@ -502,6 +578,17 @@ class BrowseView(Gtk.Box):
         query_row.append(self._migrate_search_btn)
         controls.append(query_row)
 
+        # Filter chips for source health
+        self._migrate_filter_chips = Gtk.FlowBox()
+        self._migrate_filter_chips.set_valign(Gtk.Align.CENTER)
+        self._migrate_filter_chips.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._migrate_filter_chips.set_max_children_per_line(6)
+        self._migrate_filter_chips.set_min_children_per_line(4)
+        self._migrate_filter_chips.set_margin_top(4)
+        self._migrate_filter_chips.connect("selected-children-changed", self._on_migrate_filter_changed)
+        self._build_migrate_filter_chips()
+        controls.append(self._migrate_filter_chips)
+
         self._migrate_status_label = Gtk.Label(label="Ready to search")
         self._migrate_status_label.add_css_class("dim-label")
         self._migrate_status_label.set_xalign(0)
@@ -555,6 +642,8 @@ class BrowseView(Gtk.Box):
             return
 
         sources = self._filter_sources_for_migrate(src_filter, id_filter)
+        # Apply health filter
+        sources = self._filter_sources_by_health(sources)
         if not sources:
             self._migrate_empty.set_title("No matching sources")
             self._migrate_status_label.set_text("No installed source matched the src:/id: filters.")
@@ -749,6 +838,71 @@ class BrowseView(Gtk.Box):
                 ext for ext in sources
                 if src_filter in ext.name.lower() or src_filter in ext.id.lower()
             ]
+        return sources
+
+    def _build_migrate_filter_chips(self):
+        """Build filter chips for source health status."""
+        from ..extensions.health_check import HealthStatus
+        self._migrate_filter_chips.remove_all()
+
+        filters = [
+            ("All", None),
+            ("Working", HealthStatus.WORKING),
+            ("Degraded", HealthStatus.DEGRADED),
+            ("Broken", HealthStatus.BROKEN),
+            ("JVM", "jvm"),
+            ("Python", "python"),
+        ]
+
+        self._migrate_active_filter = None  # None = All
+
+        for label, filter_val in filters:
+            chip = Gtk.CheckButton(label=label)
+            chip.set_group(None)  # We'll manage exclusivity manually
+            chip.set_data("filter_val", filter_val)
+            chip.connect("toggled", self._on_migrate_filter_chip_toggled)
+            self._migrate_filter_chips.append(chip)
+
+        # Select "All" by default
+        first_chip = self._migrate_filter_chips.get_first_child()
+        if first_chip:
+            first_chip.set_active(True)
+
+    def _on_migrate_filter_chip_toggled(self, chip):
+        """Handle filter chip toggle - single selection."""
+        if not chip.get_active():
+            return
+        # Deactivate all other chips
+        child = self._migrate_filter_chips.get_first_child()
+        while child:
+            if child != chip:
+                child.set_active(False)
+            child = child.get_next_sibling()
+        self._migrate_active_filter = chip.get_data("filter_val")
+
+    def _on_migrate_filter_changed(self, flowbox):
+        """Legacy handler for selection changes (kept for compatibility)."""
+        pass
+
+    def _filter_sources_by_health(self, sources):
+        """Filter sources by active health filter."""
+        if self._migrate_active_filter is None:
+            return sources
+
+        from ..extensions.health_check import HealthStatus, get_cached_health
+        filter_val = self._migrate_active_filter
+
+        if filter_val == "jvm":
+            return [ext for ext in sources if ext.info.id.startswith("jvm_")]
+        elif filter_val == "python":
+            return [ext for ext in sources if not ext.info.id.startswith("jvm_")]
+        elif isinstance(filter_val, HealthStatus):
+            filtered = []
+            for ext in sources:
+                health = get_cached_health(ext.info.id)
+                if health and health.status == filter_val:
+                    filtered.append(ext)
+            return filtered
         return sources
 
     def _load_extensions(self):

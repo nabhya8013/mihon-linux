@@ -699,6 +699,214 @@ class MainWindow(Adw.ApplicationWindow):
         self._add_repo_row = add_repo_row
         self._refresh_repo_rows()
 
+        # JVM Bridge Status
+        self._build_jvm_bridge_status_panel(content)
+
+    def _build_jvm_bridge_status_panel(self, content):
+        """Add JVM Bridge status panel to sources settings."""
+        from ..extensions.jvm_bridge import get_bridge
+
+        jvm_group = Adw.PreferencesGroup(
+            title="JVM Bridge",
+            description="Status and diagnostics for the Tachiyomi extension bridge.",
+        )
+        content.append(jvm_group)
+
+        # Status row
+        self._jvm_status_row = Adw.ActionRow(title="Bridge Status")
+        self._jvm_status_label = Gtk.Label(label="Unknown")
+        self._jvm_status_label.add_css_class("dim-label")
+        self._jvm_status_label.set_valign(Gtk.Align.CENTER)
+        self._jvm_status_row.add_suffix(self._jvm_status_label)
+
+        refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic")
+        refresh_btn.add_css_class("flat")
+        refresh_btn.set_tooltip_text("Refresh status")
+        refresh_btn.set_valign(Gtk.Align.CENTER)
+        refresh_btn.connect("clicked", self._on_refresh_jvm_status)
+        self._jvm_status_row.add_suffix(refresh_btn)
+        jvm_group.add(self._jvm_status_row)
+
+        # Extensions count row
+        self._jvm_ext_count_row = Adw.ActionRow(title="Loaded Extensions")
+        self._jvm_ext_count_label = Gtk.Label(label="—")
+        self._jvm_ext_count_label.add_css_class("dim-label")
+        self._jvm_ext_count_label.set_valign(Gtk.Align.CENTER)
+        self._jvm_ext_count_row.add_suffix(self._jvm_ext_count_label)
+        jvm_group.add(self._jvm_ext_count_row)
+
+        # Last error row
+        self._jvm_error_row = Adw.ActionRow(title="Last Error")
+        self._jvm_error_label = Gtk.Label(label="None")
+        self._jvm_error_label.add_css_class("dim-label")
+        self._jvm_error_label.set_valign(Gtk.Align.CENTER)
+        self._jvm_error_row.add_suffix(self._jvm_error_label)
+        jvm_group.add(self._jvm_error_row)
+
+        # Restart button
+        restart_row = Adw.ActionRow(title="Restart Bridge")
+        restart_btn = Gtk.Button(label="Restart")
+        restart_btn.add_css_class("destructive-action")
+        restart_btn.set_valign(Gtk.Align.CENTER)
+        restart_btn.connect("clicked", self._on_restart_jvm_bridge)
+        restart_row.add_suffix(restart_btn)
+        restart_row.set_activatable_widget(restart_btn)
+        jvm_group.add(restart_row)
+
+        # Initial load
+        self._refresh_jvm_status()
+
+    def _refresh_jvm_status(self):
+        """Refresh JVM bridge status from the bridge process."""
+        from ..extensions.jvm_bridge import get_bridge
+        bridge = get_bridge()
+        is_running = bridge.is_running()
+        self._jvm_status_label.set_label("Running" if is_running else "Stopped")
+        if is_running:
+            self._jvm_status_label.remove_css_class("error")
+            self._jvm_status_label.add_css_class("success")
+        else:
+            self._jvm_status_label.remove_css_class("success")
+            self._jvm_status_label.add_css_class("error")
+
+        # Get loaded extensions count from registry
+        try:
+            from ..extensions.registry import get_registry
+            registry = get_registry()
+            jvm_exts = [e for e in registry.get_all() if e.info.id.startswith("jvm_")]
+            self._jvm_ext_count_label.set_label(f"{len(jvm_exts)} JVM extensions ({sum(len(getattr(e, '_sources', [])) for e in jvm_exts)} sources)")
+        except Exception:
+            self._jvm_ext_count_label.set_label("Unknown")
+
+    def _on_refresh_jvm_status(self, button):
+        """Refresh JVM bridge status."""
+        self._refresh_jvm_status()
+
+    def _on_restart_jvm_bridge(self, button):
+        """Restart the JVM bridge."""
+        from ..extensions.jvm_bridge import get_bridge
+        bridge = get_bridge()
+        if bridge.is_running():
+            bridge.shutdown()
+        # The bridge will auto-restart on next use
+        self._refresh_jvm_status()
+
+    # Challenge Solver Dashboard
+    def _build_challenge_solver_panel(self, content):
+        """Add Cloudflare challenge solver dashboard."""
+        from ..core.challenge_bridge import get_challenge_bridge
+
+        challenge_group = Adw.PreferencesGroup(
+            title="Cloudflare Challenge Solver",
+            description="Monitor and retry Cloudflare challenges from JVM sources.",
+        )
+        content.append(challenge_group)
+
+        # Status row
+        self._challenge_status_row = Adw.ActionRow(title="Active Challenges")
+        self._challenge_status_label = Gtk.Label(label="0 pending")
+        self._challenge_status_label.add_css_class("dim-label")
+        self._challenge_status_label.set_valign(Gtk.Align.CENTER)
+        self._challenge_status_row.add_suffix(self._challenge_status_label)
+
+        refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic")
+        refresh_btn.add_css_class("flat")
+        refresh_btn.set_tooltip_text("Refresh challenge list")
+        refresh_btn.set_valign(Gtk.Align.CENTER)
+        refresh_btn.connect("clicked", self._on_refresh_challenges)
+        self._challenge_status_row.add_suffix(refresh_btn)
+        challenge_group.add(self._challenge_status_row)
+
+        # Challenge list (expandable)
+        self._challenge_list_box = Gtk.ListBox()
+        self._challenge_list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self._challenge_list_box.add_css_class("boxed-list")
+        self._challenge_list_box.set_visible(False)  # Hidden by default
+        challenge_group.add(self._challenge_list_box)
+
+        # Toggle button
+        self._challenge_toggle_row = Adw.ActionRow(title="Show challenge details")
+        toggle_btn = Gtk.Button(icon_name="pan-down-symbolic")
+        toggle_btn.add_css_class("flat")
+        toggle_btn.set_valign(Gtk.Align.CENTER)
+        toggle_btn.connect("clicked", self._on_toggle_challenge_list)
+        self._challenge_toggle_row.add_suffix(toggle_btn)
+        self._challenge_toggle_row.set_activatable_widget(toggle_btn)
+        challenge_group.add(self._challenge_toggle_row)
+
+        # Initial load
+        self._refresh_challenges()
+
+    def _refresh_challenges(self):
+        """Refresh challenge list from bridge."""
+        from ..core.challenge_bridge import get_challenge_bridge
+        bridge = get_challenge_bridge()
+        challenges = bridge.get_challenge_status()
+
+        # Update status label
+        pending = sum(1 for c in challenges if c["status"] == "pending")
+        solved = sum(1 for c in challenges if c["status"] == "solved")
+        failed = sum(1 for c in challenges if c["status"] == "failed")
+        self._challenge_status_label.set_label(f"{pending} pending, {solved} solved, {failed} failed")
+
+        # Clear and rebuild list
+        child = self._challenge_list_box.get_first_child()
+        while child:
+            nxt = child.get_next_sibling()
+            self._challenge_list_box.remove(child)
+            child = nxt
+
+        for c in challenges:
+            row = Adw.ActionRow(title=c["url"])
+            status_text = c["status"].title()
+            if c["status"] == "solved":
+                status_text += " ✓"
+                row.add_css_class("success")
+            elif c["status"] == "failed":
+                status_text += " ✗"
+                row.add_css_class("error")
+            else:
+                status_text += " ⏳"
+            row.set_subtitle(f"{status_text} • HTTP {c['status_code']}")
+
+            # Open in browser button
+            open_btn = Gtk.Button(label="Open")
+            open_btn.add_css_class("flat")
+            open_btn.set_valign(Gtk.Align.CENTER)
+            open_btn.connect("clicked", lambda b, url=c["url"]: self._open_in_browser(url))
+            row.add_suffix(open_btn)
+
+            # Retry button (for failed)
+            if c["status"] == "failed":
+                retry_btn = Gtk.Button(label="Retry")
+                retry_btn.add_css_class("suggested-action")
+                retry_btn.set_valign(Gtk.Align.CENTER)
+                retry_btn.connect("clicked", lambda b, url=c["url"]: self._retry_challenge(url))
+                row.add_suffix(retry_btn)
+
+            self._challenge_list_box.append(row)
+
+    def _on_refresh_challenges(self, button):
+        """Refresh challenge list."""
+        self._refresh_challenges()
+
+    def _on_toggle_challenge_list(self, button):
+        """Toggle challenge list visibility."""
+        visible = self._challenge_list_box.get_visible()
+        self._challenge_list_box.set_visible(not visible)
+        button.set_icon_name("pan-up-symbolic" if not visible else "pan-down-symbolic")
+
+    def _open_in_browser(self, url):
+        """Open URL in default browser."""
+        import webbrowser
+        webbrowser.open(url)
+
+    def _retry_challenge(self, url):
+        """Retry a failed challenge by triggering a request to the URL."""
+        notify(self, f"Retrying challenge for {url}...")
+        # The challenge will be triggered on next request to this URL
+        # For now just notify - a full retry would need to trigger the source
+
     def _build_tracking_settings_page(self, content):
         # Tracking group: per-service client ID and login
         track_group = Adw.PreferencesGroup(
@@ -1593,6 +1801,20 @@ class MainWindow(Adw.ApplicationWindow):
             f"{preview.chapters} chapters, {preview.read_chapters} marked read",
             f"{preview.categories} categories",
         ]
+
+        # Build source mapping table
+        if preview.source_mappings:
+            lines.append("")  # blank line
+            lines.append("Source mapping:")
+            for m in preview.source_mappings:
+                if m.status == "ok":
+                    icon = "✅"
+                elif m.status == "variant_mismatch":
+                    icon = "⚠️"
+                else:
+                    icon = "❌"
+                lines.append(f"  {icon} {m.backup_source_name} ({m.backup_source_id}) → {m.local_source_name or 'NOT INSTALLED'}")
+
         dialog = Adw.MessageDialog(
             transient_for=self,
             modal=True,

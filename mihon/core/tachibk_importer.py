@@ -323,6 +323,20 @@ def _manga_to_library(manga: RestoredManga) -> Manga:
 
 
 @dataclass
+class SourceMapping:
+    """Mapping from backup source to local source."""
+    backup_source_id: int
+    backup_source_name: str
+    local_source_id: Optional[str] = None
+    local_source_name: Optional[str] = None
+    status: str = "missing"  # "ok", "variant_mismatch", "missing"
+
+    @property
+    def is_ok(self) -> bool:
+        return self.status == "ok"
+
+
+@dataclass
 class ImportPreview:
     """What a restore would touch, computed without writing anything."""
     manga: int = 0
@@ -331,6 +345,7 @@ class ImportPreview:
     read_chapters: int = 0
     existing_manga: int = 0
     trackers: int = 0
+    source_mappings: List[SourceMapping] = field(default_factory=list)
 
     @property
     def new_manga(self) -> int:
@@ -341,9 +356,43 @@ def preview_backup(path: Path) -> ImportPreview:
     """Parse ``path`` and count what a restore would do. Raises BackupError."""
     backup = parse_backup(path)
     db = get_db()
+    registry = None
+    try:
+        from ..extensions.registry import get_registry
+        registry = get_registry()
+    except Exception:
+        pass
+
+    # Build source mapping
+    source_mappings = []
+    for name, source_id in backup.sources:
+        mapping = SourceMapping(backup_source_id=source_id, backup_source_name=name)
+        local_id = to_local_id(source_id)
+        mapping.local_source_id = local_id
+        # Check if we have this source installed
+        if registry:
+            local_ext = None
+            for ext in registry.get_all():
+                if ext.info.id == local_id:
+                    local_ext = ext
+                    break
+            if local_ext:
+                mapping.local_source_name = local_ext.name
+                # Check if it's the same variant
+                if local_ext.name == name:
+                    mapping.status = "ok"
+                else:
+                    mapping.status = "variant_mismatch"
+            else:
+                mapping.status = "missing"
+        else:
+            mapping.status = "missing"
+        source_mappings.append(mapping)
+
     preview = ImportPreview(
         manga=len(backup.mangas),
         categories=len([c for c in backup.categories if c[0]]),
+        source_mappings=source_mappings,
     )
     for restored in backup.mangas:
         preview.chapters += len(restored.chapters)
