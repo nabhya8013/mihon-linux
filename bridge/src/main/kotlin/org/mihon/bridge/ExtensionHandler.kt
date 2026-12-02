@@ -439,7 +439,22 @@ object ExtensionHandler {
             tryNewApi { runBlocking { http.getMangaUpdate(manga, emptyList(), true, false) }.manga }
                 ?.let { return it }
         }
-        return runBlocking { source.getMangaDetails(manga) }
+        return try {
+            runBlocking { source.getMangaDetails(manga) }
+        } catch (e: AbstractMethodError) {
+            System.err.println("[ExtensionHandler] Details API mismatch for ${source::class.qualifiedName}: ${e.message}")
+            throw e
+        } catch (e: NoSuchMethodError) {
+            System.err.println("[ExtensionHandler] Details API mismatch for ${source::class.qualifiedName}: ${e.message}")
+            throw e
+        } catch (e: UnsupportedOperationException) {
+            System.err.println("[ExtensionHandler] Details API unsupported for ${source::class.qualifiedName}: ${e.message}")
+            throw e
+        } catch (e: Exception) {
+            // Some sources throw generic Exception from getMangaUpdate; fall back to legacy API
+            System.err.println("[ExtensionHandler] getMangaUpdate failed for ${source::class.qualifiedName}: ${e.message}, falling back to getMangaDetails")
+            runBlocking { source.getMangaDetails(manga) }
+        }
     }
 
     private fun fetchChapters(source: CatalogueSource, manga: SManga): List<SChapter> {
@@ -458,6 +473,21 @@ object ExtensionHandler {
         } catch (e: UnsupportedOperationException) {
             System.err.println("[ExtensionHandler] Chapter API unsupported for ${source::class.qualifiedName}: ${e.message}")
             emptyList()
+        } catch (e: Exception) {
+            // Some sources throw generic Exception from getMangaUpdate; fall back to legacy API
+            System.err.println("[ExtensionHandler] getMangaUpdate failed for ${source::class.qualifiedName}: ${e.message}, falling back to getChapterList")
+            try {
+                runBlocking { source.getChapterList(manga) }
+            } catch (e2: AbstractMethodError) {
+                System.err.println("[ExtensionHandler] Chapter API mismatch (legacy) for ${source::class.qualifiedName}: ${e2.message}")
+                emptyList()
+            } catch (e2: NoSuchMethodError) {
+                System.err.println("[ExtensionHandler] Chapter API mismatch (legacy) for ${source::class.qualifiedName}: ${e2.message}")
+                emptyList()
+            } catch (e2: Exception) {
+                System.err.println("[ExtensionHandler] getChapterList also failed: ${e2.message}")
+                emptyList()
+            }
         }
     }
 
@@ -478,6 +508,10 @@ object ExtensionHandler {
     } catch (e: NotImplementedError) {
         null
     } catch (e: UnsupportedOperationException) {
+        null
+    } catch (e: Exception) {
+        // Some sources throw generic Exception from getMangaUpdate; treat as unsupported
+        System.err.println("[ExtensionHandler] New API threw Exception: ${e.message}")
         null
     }
 
