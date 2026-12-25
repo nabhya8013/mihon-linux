@@ -856,29 +856,23 @@ class BrowseView(Gtk.Box):
 
         self._migrate_active_filter = None  # None = All
 
+        first_chip = None
         for label, filter_val in filters:
             chip = Gtk.CheckButton(label=label)
-            chip.set_group(None)  # We'll manage exclusivity manually
-            chip.set_data("filter_val", filter_val)
+            if first_chip is None:
+                first_chip = chip
+                chip.set_active(True)
+            else:
+                chip.set_group(first_chip)
+            chip.filter_val = filter_val
             chip.connect("toggled", self._on_migrate_filter_chip_toggled)
             self._migrate_filter_chips.append(chip)
-
-        # Select "All" by default
-        first_chip = self._migrate_filter_chips.get_first_child()
-        if first_chip:
-            first_chip.set_active(True)
 
     def _on_migrate_filter_chip_toggled(self, chip):
         """Handle filter chip toggle - single selection."""
         if not chip.get_active():
             return
-        # Deactivate all other chips
-        child = self._migrate_filter_chips.get_first_child()
-        while child:
-            if child != chip:
-                child.set_active(False)
-            child = child.get_next_sibling()
-        self._migrate_active_filter = chip.get_data("filter_val")
+        self._migrate_active_filter = chip.filter_val
 
     def _on_migrate_filter_changed(self, flowbox):
         """Legacy handler for selection changes (kept for compatibility)."""

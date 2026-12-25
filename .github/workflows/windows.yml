@@ -1,0 +1,73 @@
+name: Windows preview
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Build and test JVM bridge
+        working-directory: bridge
+        run: .\gradlew.bat --no-daemon test jar
+      - name: Bundle source and bridge
+        run: python packaging/windows/bundle.py mihon-windows-preview.zip
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-python-requests
+            mingw-w64-ucrt-x86_64-python-protobuf
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-libadwaita
+      - name: Verify Windows GTK runtime
+        shell: msys2 {0}
+        run: |
+          python -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1'); from gi.repository import Gtk, Adw; print('GTK and Adwaita available')"
+      - name: Import application on Windows
+        shell: msys2 {0}
+        run: python -c "import mihon.app; print('Application import succeeded')"
+      - name: Verify extracted preview setup
+        shell: msys2 {0}
+        run: |
+          checkout_dir="$PWD"
+          mkdir preview-smoke
+          python -m zipfile -e mihon-windows-preview.zip preview-smoke
+          cd preview-smoke
+          bash packaging/windows/setup.sh
+          venv_python=.venv-windows/bin/python
+          if [[ ! -x "$venv_python" ]]; then
+            venv_python=.venv-windows/Scripts/python.exe
+          fi
+          "$venv_python" -c "import mihon.app; from pathlib import Path; assert Path('bridge/build/libs/mihon-bridge-1.0-SNAPSHOT.jar').is_file()"
+          mkdir scripts
+          cp "$checkout_dir/scripts/smoke_gui.py" scripts/
+          "$venv_python" scripts/smoke_gui.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mihon-windows-preview
+          path: mihon-windows-preview.zip
+          if-no-files-found: error
