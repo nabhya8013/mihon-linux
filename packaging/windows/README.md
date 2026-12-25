@@ -6,7 +6,7 @@ machine. It is not a standalone installer.
 
 1. Install MSYS2 and open its UCRT64 terminal.
 2. Update MSYS2 with `pacman -Syu` (restart the terminal if requested).
-3. Install the runtime with `pacman -S --needed mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-gobject mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-requests mingw-w64-ucrt-x86_64-python-protobuf`.
+3. Install the runtime with `pacman -S --needed mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-gobject mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-requests mingw-w64-ucrt-x86_64-python-protobuf mingw-w64-ucrt-x86_64-python-cryptography mingw-w64-ucrt-x86_64-python-lxml mingw-w64-ucrt-x86_64-python-cffi mingw-w64-ucrt-x86_64-python-yaml mingw-w64-ucrt-x86_64-gcc`.
 4. Install Java 21 and make `java` available on PATH for extensions.
 5. Extract the release ZIP. From the UCRT64 terminal, run
    `bash packaging/windows/setup.sh`, then `bash packaging/windows/run.sh`
