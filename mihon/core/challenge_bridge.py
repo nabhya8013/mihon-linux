@@ -98,10 +98,28 @@ class ChallengeSolverBridge:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._seen_request_ids: set[str] = set()
+        self._pending: dict[str, dict] = {}  # request_id -> payload
+        self._solved: dict[str, bool] = {}   # request_id -> solved
+        self._lock = threading.Lock()
 
     @property
     def directory(self) -> Path:
         return self._dir
+
+    def get_challenge_status(self) -> list[dict]:
+        """Get status of all seen challenges."""
+        with self._lock:
+            results = []
+            for req_id, payload in self._pending.items():
+                solved = self._solved.get(req_id)
+                results.append({
+                    "request_id": req_id,
+                    "url": payload.get("url"),
+                    "status_code": payload.get("status_code"),
+                    "timestamp": payload.get("timestamp"),
+                    "status": "solved" if solved else "failed" if solved is False else "pending",
+                })
+            return results
 
     def start(self) -> bool:
         if self._thread and self._thread.is_alive():
@@ -146,6 +164,11 @@ class ChallengeSolverBridge:
         if request_id in self._seen_request_ids:
             return
         self._seen_request_ids.add(request_id)
+
+        # Track pending
+        with self._lock:
+            self._pending[request_id] = payload
+
         try:
             solved = _solve_via_registered_solver(payload)
         finally:
@@ -153,6 +176,11 @@ class ChallengeSolverBridge:
             run_catching_unlink(request_path)
         response_path = self._dir / f"challenge_response_{request_id}.json"
         _write_response(response_path, request_id, solved)
+
+        # Track result
+        with self._lock:
+            self._solved[request_id] = solved
+
         logger.info(
             "[challenge_bridge] solved=%s url=%s",
             solved,

@@ -142,11 +142,15 @@ def notify_desktop_for_app(
         logger.info("desktop notification dropped (no application): %s", title)
         return False
 
-    notification = Gio.Notification.new(title)
-    if body:
-        notification.set_body(body)
-    app.send_notification(notification_id, notification)
-    return True
+    try:
+        notification = Gio.Notification.new(title)
+        if body:
+            notification.set_body(body)
+        app.send_notification(notification_id, notification)
+        return True
+    except Exception as exc:
+        logger.warning("Desktop notification unavailable: %s", exc)
+        return False
 
 
 __all__ = [

@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from typing import List, Optional, Dict
 
+from ..core.platform_paths import DATA_DIR
 from .apk_extractor import extract_apk_and_convert
 from .jvm_bridge import get_bridge, BridgeError
 from .jvm_proxy import JvmProxyExtension
@@ -15,9 +16,7 @@ from .jvm_proxy import JvmProxyExtension
 logger = logging.getLogger("extension_manager")
 
 # Where installed extension JARs and metadata live
-EXTENSIONS_DIR = Path(
-    os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
-) / "mihon-linux" / "extensions"
+EXTENSIONS_DIR = DATA_DIR / "extensions"
 
 METADATA_FILE = EXTENSIONS_DIR / "installed.json"
 
@@ -47,14 +46,14 @@ class ExtensionManager:
     def _load_metadata(self):
         if METADATA_FILE.exists():
             try:
-                self._installed = json.loads(METADATA_FILE.read_text())
+                self._installed = json.loads(METADATA_FILE.read_text(encoding="utf-8"))
             except Exception as e:
                 logger.error(f"Failed to load extension metadata: {e}")
                 self._installed = {}
 
     def _save_metadata(self):
         try:
-            METADATA_FILE.write_text(json.dumps(self._installed, indent=2))
+            METADATA_FILE.write_text(json.dumps(self._installed, indent=2), encoding="utf-8")
         except Exception as e:
             logger.error(f"Failed to save extension metadata: {e}")
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -76,6 +77,18 @@ def _load_secret_module():
         return None
 
 
+def _load_windows_keyring():
+    """Use the Windows Credential Manager backend when installed."""
+    if sys.platform != "win32":
+        return None
+    try:
+        from keyring.backends.Windows import WinVaultKeyring
+        return WinVaultKeyring()
+    except (ImportError, RuntimeError) as exc:
+        logger.warning("Windows Credential Manager unavailable: %s", exc)
+        return None
+
+
 class CredentialStore:
     """
     Tracker tokens, in the login keyring when one is available.
@@ -89,9 +102,14 @@ class CredentialStore:
         self._lock = threading.Lock()
         self._cache: dict = {}
 
-        self._secret = None if force_fallback else (
+        self._windows_keyring = None
+        if not force_fallback and secret_module is None and sys.platform == "win32":
+            self._windows_keyring = _load_windows_keyring()
+        self._secret = None if force_fallback or sys.platform == "win32" else (
             secret_module if secret_module is not None else _load_secret_module()
         )
+        if secret_module is not None and not force_fallback:
+            self._secret = secret_module
         self._schema = None
         if self._secret is not None:
             try:
@@ -108,7 +126,7 @@ class CredentialStore:
 
     @property
     def uses_keyring(self) -> bool:
-        return self._secret is not None
+        return self._secret is not None or self._windows_keyring is not None
 
     @property
     def backend_name(self) -> str:
@@ -140,6 +158,12 @@ class CredentialStore:
         with self._lock:
             self._cache.pop(provider, None)
 
+        if self._windows_keyring is not None:
+            try:
+                self._windows_keyring.delete_password(SCHEMA_NAME, provider)
+            except Exception as exc:
+                logger.warning("could not clear Windows credential: %s", exc)
+
         if self._secret is not None:
             try:
                 self._secret.password_clear_sync(
@@ -156,6 +180,13 @@ class CredentialStore:
     # ── Internals ─────────────────────────────────────────────────────────
 
     def _read_raw(self, provider: str) -> str:
+        if self._windows_keyring is not None:
+            try:
+                stored = self._windows_keyring.get_password(SCHEMA_NAME, provider)
+                if stored:
+                    return stored
+            except Exception as exc:
+                logger.warning("Windows credential lookup failed for %s: %s", provider, exc)
         if self._secret is not None:
             try:
                 stored = self._secret.password_lookup_sync(
@@ -175,6 +206,13 @@ class CredentialStore:
             return ""
 
     def _write_raw(self, provider: str, raw: str):
+        if self._windows_keyring is not None:
+            try:
+                self._windows_keyring.set_password(SCHEMA_NAME, provider, raw)
+                self._db.set_setting(SETTING_PREFIX + provider, "")
+                return
+            except Exception as exc:
+                logger.warning("Windows credential store failed for %s: %s", provider, exc)
         if self._secret is not None:
             try:
                 self._secret.password_store_sync(

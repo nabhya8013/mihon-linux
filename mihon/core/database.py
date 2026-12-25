@@ -6,16 +6,15 @@ import sqlite3
 import json
 import threading
 import time
-import os
 from contextlib import contextmanager
 from typing import Optional, List, Tuple
-from pathlib import Path
+from .platform_paths import user_data_dir
 from .models import (
     Manga, Chapter, Category, ReadingStatus, DownloadStatus, ReadingDirection
 )
 
 
-DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "mihon-linux"
+DATA_DIR = user_data_dir()
 DB_PATH = DATA_DIR / "library.db"
 COVERS_DIR = DATA_DIR / "covers"
 DOWNLOADS_DIR = DATA_DIR / "downloads"

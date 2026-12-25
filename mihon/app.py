@@ -124,17 +124,24 @@ class MihonApp(Adw.Application):
             win.present()
         except RuntimeError as e:
             # Avoid hard traceback spam when started without a GUI session.
-            logger.error("Failed to initialize GTK window: %s", e)
+            logger.exception("Failed to initialize GTK window: %s", e)
             self.quit()
             return
 
 
+def _has_display_session(platform=None, environ=None):
+    platform = sys.platform if platform is None else platform
+    environ = os.environ if environ is None else environ
+    # Windows uses the native desktop and does not set X11/Wayland variables.
+    return platform == "win32" or bool(environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY"))
+
+
 def main():
     # Fail fast and cleanly when launched without a graphical display.
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    if not _has_display_session():
         print(
             "[mihon] No display server found. Run inside a desktop session "
-            "with DISPLAY/WAYLAND_DISPLAY set.",
+            "with a graphical display available.",
             file=sys.stderr,
         )
         return 1
@@ -144,8 +151,8 @@ def main():
         init_ok = init_ok[0]
     if not init_ok or Gdk.Display.get_default() is None:
         print(
-            "[mihon] GTK could not initialize. Run inside a desktop session "
-            "with DISPLAY/WAYLAND_DISPLAY set.",
+            "[mihon] GTK could not initialize. Check the desktop session "
+            "and GTK runtime.",
             file=sys.stderr,
         )
         return 1

@@ -6,6 +6,7 @@ import os
 import time
 from typing import Dict, Any, Optional, Callable
 from concurrent.futures import Future
+from ..core.platform_paths import find_java
 from ..core.cookie_store import COOKIE_JAR_ENV, COOKIE_JAR_PATH
 from ..core.challenge_bridge import (
     CHALLENGE_DIR_ENV,
@@ -73,24 +74,22 @@ class JVMBridgeManager:
 
             logger.info("Starting JVM Bridge...")
             try:
-                # Use JDK 21 since the bridge is compiled with Kotlin 1.9
-                java_home = os.environ.get("JAVA_HOME", "/usr/lib/jvm/java-21-openjdk")
-                java_bin = os.path.join(java_home, "bin", "java")
-                if not os.path.exists(java_bin):
-                    java_bin = "java"  # fallback to system java
-
+                java_bin = find_java()
+                if not java_bin:
+                    logger.error("Java not found. Install Java 21 or set MIHON_JAVA_HOME.")
+                    return False
                 env = os.environ.copy()
-                env["JAVA_HOME"] = java_home
                 env[COOKIE_JAR_ENV] = str(COOKIE_JAR_PATH)
                 start_challenge_bridge()
                 env[CHALLENGE_DIR_ENV] = str(get_challenge_bridge().directory)
 
                 self.process = subprocess.Popen(
-                    [java_bin, "-jar", self.jar_path],
+                    [java_bin, "-Dfile.encoding=UTF-8", "-jar", self.jar_path],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
+                    encoding="utf-8",
                     bufsize=1,  # line-buffered
                     env=env,
                 )

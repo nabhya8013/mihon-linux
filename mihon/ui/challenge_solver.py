@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from http.cookies import SimpleCookie
 import threading
+import sys
+import webbrowser
 from typing import Optional
 
 import gi
@@ -38,6 +40,9 @@ def _parse_cookie_string(cookie_string: str) -> dict[str, str]:
     cookies: dict[str, str] = {}
     if not cookie_string:
         return cookies
+    cookie_string = cookie_string.strip()
+    if cookie_string.lower().startswith("cookie:"):
+        cookie_string = cookie_string.split(":", 1)[1].strip()
     for part in cookie_string.split(";"):
         if "=" not in part:
             continue
@@ -60,10 +65,10 @@ class WebKitCookieSolver:
 
     @property
     def available(self) -> bool:
-        return WEBKIT is not None
+        return WEBKIT is not None or sys.platform == "win32"
 
     def solve(self, request: ChallengeRequest) -> Optional[ChallengeSolution]:
-        if WEBKIT is None:
+        if not self.available:
             logger.warning("WebKitGTK 6.0 is not available")
             return None
         if threading.current_thread() is threading.main_thread():
@@ -74,12 +79,71 @@ class WebKitCookieSolver:
         result: dict[str, Optional[ChallengeSolution]] = {"solution": None}
 
         def present_solver():
-            self._present_solver_window(request, done, result)
+            try:
+                if WEBKIT is None:
+                    self._present_browser_fallback(request, done, result)
+                else:
+                    self._present_solver_window(request, done, result)
+            except Exception:
+                logger.exception("Could not open challenge dialog")
+                done.set()
             return False
 
         GLib.idle_add(present_solver)
         done.wait()
         return result["solution"]
+
+    def _present_browser_fallback(self, request, done, result):
+        """Allow Windows users to supply cookies from their system browser."""
+        win = Adw.Window(transient_for=self._parent, modal=True)
+        win.set_title("Site challenge")
+        win.set_default_size(480, 260)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for setter in (box.set_margin_top, box.set_margin_bottom,
+                       box.set_margin_start, box.set_margin_end):
+            setter(16)
+        label = Gtk.Label(
+            label="Open the site in your browser and complete its challenge. "
+                  "Paste the site's Cookie request header below. Only use cookies "
+                  "from the requested site.",
+            wrap=True, xalign=0,
+        )
+        box.append(label)
+        open_btn = Gtk.Button(label="Open site in browser")
+        open_btn.connect("clicked", lambda *_: webbrowser.open(request.url))
+        box.append(open_btn)
+        cookies = Gtk.PasswordEntry(placeholder_text="Cookie header")
+        box.append(cookies)
+        agent = Gtk.Entry(placeholder_text="Browser User-Agent (optional)")
+        box.append(agent)
+        status = Gtk.Label(xalign=0, wrap=True)
+        box.append(status)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        cancel = Gtk.Button(label="Cancel")
+        use = Gtk.Button(label="Use Cookies")
+        use.add_css_class("suggested-action")
+        actions.append(cancel)
+        actions.append(use)
+        box.append(actions)
+
+        def finish(solution=None):
+            if not done.is_set():
+                result["solution"] = solution
+                done.set()
+            win.close()
+
+        def accept(*_):
+            parsed = _parse_cookie_string(cookies.get_text())
+            if not parsed:
+                status.set_text("Enter a valid Cookie header first.")
+                return
+            finish(ChallengeSolution(cookies=parsed, user_agent=agent.get_text().strip() or None))
+
+        cancel.connect("clicked", lambda *_: finish())
+        use.connect("clicked", accept)
+        win.connect("close-request", lambda *_: (done.set(), False)[1])
+        win.set_content(box)
+        win.present()
 
     def _present_solver_window(self, request, done, result):
         win = Adw.Window(transient_for=self._parent, modal=True)

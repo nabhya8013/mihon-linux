@@ -30,15 +30,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
+from ..core.platform_paths import DATA_DIR
 from ..core.http_client import create_http_session
 
 logger = logging.getLogger("repo_manager")
 
 DEFAULT_REPO = "https://raw.githubusercontent.com/keiyoushi/extensions/repo"
 
-DATA_DIR = Path(
-    os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
-) / "mihon-linux"
 REPO_DIR = DATA_DIR / "repos"
 ICON_DIR = REPO_DIR / "icons"
 REPO_CONFIG = REPO_DIR / "repos.json"
@@ -115,7 +113,7 @@ class RepoManager:
     def _load_config(self):
         if REPO_CONFIG.exists():
             try:
-                data = json.loads(REPO_CONFIG.read_text())
+                data = json.loads(REPO_CONFIG.read_text(encoding="utf-8"))
                 self._repos = [_normalise_base(u) for u in data.get("repos", []) if u.strip()]
             except Exception as e:
                 logger.error(f"Could not read repo config: {e}")
@@ -125,7 +123,7 @@ class RepoManager:
 
     def _save_config(self):
         try:
-            REPO_CONFIG.write_text(json.dumps({"repos": self._repos}, indent=2))
+            REPO_CONFIG.write_text(json.dumps({"repos": self._repos}, indent=2), encoding="utf-8")
         except OSError as e:
             logger.error(f"Could not save repo config: {e}")
 

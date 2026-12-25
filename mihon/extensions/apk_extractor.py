@@ -8,6 +8,7 @@ dex2jar is handed the APK directly rather than a single `classes.dex`, so
 multidex extensions (`classes2.dex`, `classes3.dex`, ...) convert correctly.
 """
 import os
+import sys
 import zipfile
 import subprocess
 import shutil
@@ -16,10 +17,12 @@ import logging
 from pathlib import Path
 from typing import Optional, Dict, Any
 
+from ..core.platform_paths import DATA_DIR
+
 logger = logging.getLogger("apk_extractor")
 
 DEX2JAR_URL = "https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip"
-TOOLS_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "mihon-linux" / "tools"
+TOOLS_DIR = DATA_DIR / "tools"
 
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 
@@ -31,10 +34,10 @@ META_HAS_CHANGELOG = "tachiyomi.extension.hasChangelog"
 
 
 def ensure_dex2jar() -> Path:
-    """Download dex2jar on first use; return the path to d2j-dex2jar.sh."""
+    """Download dex2jar on first use and return its platform launcher."""
     TOOLS_DIR.mkdir(parents=True, exist_ok=True)
     d2j_dir = TOOLS_DIR / "dex-tools-v2.4"
-    d2j_sh = d2j_dir / "d2j-dex2jar.sh"
+    d2j_sh = d2j_dir / ("d2j-dex2jar.bat" if sys.platform == "win32" else "d2j-dex2jar.sh")
 
     if d2j_sh.exists():
         return d2j_sh
